@@ -9,3 +9,5 @@ data/
 .pytest_cache/
 node_modules/
 .tools/
+# Real phone scans: copyrighted card art, kept out of git
+tests/fixtures/real/

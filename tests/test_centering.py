@@ -77,3 +77,30 @@ def test_guided_capture_in_sleeve_on_busy_background(borders, side):
     assert res.detection == "lines-guided"
     assert abs(res.lr[0] - _ratio(borders[0], borders[1])[0]) <= TOL, res.lr
     assert abs(res.tb[0] - _ratio(borders[2], borders[3])[0]) <= TOL, res.tb
+
+
+def _toploader_photo(borders=(30, 30, 30, 30)):
+    """An unguided photo of a card in a toploader on dark cloth, pushed to one side so the
+    holder's bright inner wall runs 2.5% outside the card's right edge, with dark cloth between."""
+    W, H = 1500, 2000
+    img = np.full((H, W, 3), (42, 38, 36), np.uint8)
+    x0, y0 = 320, 280
+    cw = 1075
+    ch = round(cw * 88 / 63)
+    wall = x0 + cw + 27
+    cv2.rectangle(img, (wall, 150), (wall + 4, 1950), (235, 235, 240), -1)  # the holder's wall, lit
+    card = cv2.resize(make_card(*borders, side="front", seed=3), (cw, ch), interpolation=cv2.INTER_AREA)
+    img[y0:y0 + ch, x0:x0 + cw] = card
+    return cv2.GaussianBlur(img, (3, 3), 0.8)
+
+
+@pytest.mark.parametrize("borders", [(30, 30, 30, 30), (36, 24, 27, 33)])
+def test_toploader_wall_is_not_taken_for_the_card_edge(borders):
+    """A Japanese Blaine's Charizard in a toploader took the wall 16 px off its right side and read
+    85/15 (prod, 2026-11-30): the strip inside a real card edge is border, not background. The
+    straight-edge search is the one that slipped (the contour search had clipped a corner)."""
+    from gradeorskip.centering import find_card_quad_lines, warp_card
+    quad, _ = find_card_quad_lines(_toploader_photo(borders))
+    assert abs(quad[1][0] - 1395) <= 6 and abs(quad[2][0] - 1395) <= 6, quad  # the card's edge, not the wall's
+    b, _, _ = measure_borders(warp_card(_toploader_photo(borders), quad))
+    assert abs(_ratio(b.left, b.right)[0] - _ratio(borders[0], borders[1])[0]) <= TOL, b

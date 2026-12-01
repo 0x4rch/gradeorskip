@@ -251,6 +251,28 @@ def find_card_quad_lines(img: np.ndarray, prior: tuple | None = None, band: floa
         first = max(outer, key=outward) if outer else top
         return [first] + [x for x in c if x is not first][:3]
     L, R, T, B = keep("l"), keep("r"), keep("t"), keep("b")
+    # The band just inside a card's cut edge is its printed border, the same colour all round.
+    # A toploader's or sleeve's wall outside the card is a strong straight line too, and can pass
+    # for the cut edge; inside it is a strip of the background instead. A Japanese Blaine's
+    # Charizard in a toploader on dark cloth took the wall 16 px off its right side and read
+    # 85/15 (prod, 2026-11-30). Score each rectangle by how far its four inside strips disagree.
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+
+    def inside(side, line):
+        g = lab if side in "lr" else lab.transpose(1, 0, 2)
+        a0, a1 = (ya0, ya1) if side in "lr" else (xa0, xa1)
+        ts = np.arange(a0, a1, 2)
+        pos = line[1] + (line[2] - line[1]) * (ts - a0) / max(1, a1 - a0)
+        step = 1 if side in "lt" else -1
+        idx = np.clip(np.round(pos[:, None] + step * np.arange(2, 5)[None, :]).astype(int), 0, g.shape[1] - 1)
+        return np.median(g[ts[:, None], idx].reshape(-1, 3), axis=0)
+
+    strips = {s: [inside(s, x) for x in lines] for s, lines in (("l", L), ("r", R), ("t", T), ("b", B))}
+
+    def mismatch(cols):
+        spread = max(float(np.linalg.norm(a - b)) for a in cols for b in cols)
+        return max(0.0, spread - 100) / 20  # small differences are glare and print; a background strip is 100+
+
     best_combo = None
     for i, l in enumerate(L):
         for j, r in enumerate(R):
@@ -266,7 +288,8 @@ def find_card_quad_lines(img: np.ndarray, prior: tuple | None = None, band: floa
                     if abs(aspect - CARD_W / CARD_H) > (0.03 if prior else 0.06):
                         continue
                     # Strongest first, but a better card shape outweighs a rank step.
-                    rank = i + j + k + m + abs(aspect - CARD_W / CARD_H) / 0.02
+                    rank = (i + j + k + m + abs(aspect - CARD_W / CARD_H) / 0.02
+                            + mismatch((strips["l"][i], strips["r"][j], strips["t"][k], strips["b"][m])))
                     q = min(l[0], r[0], t[0], b[0])
                     key = (rank, -q)
                     if best_combo is None or key < best_combo[0]:
